@@ -1,0 +1,233 @@
+﻿```html
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Новогодний маршрут</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b1a2b">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script src="https://unpkg.com/html5-qrcode"></script>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,sans-serif;background:#0b1a2b;color:#fff;margin:0;padding:14px;min-height:100vh}
+  .card{background:#132b45;padding:16px;border-radius:14px;max-width:640px;margin:12px auto;box-shadow:0 4px 20px rgba(0,0,0,.3)}
+  h1,h2{margin:0 0 12px}
+  h1{font-size:22px}
+  h2{font-size:18px}
+  input,select,textarea{width:100%;padding:11px;border-radius:9px;border:1px solid #2a4a6b;background:#0b1a2b;color:#fff;margin:6px 0;font-size:15px}
+  button{padding:11px 16px;border-radius:9px;border:none;background:#2ecc71;color:#000;font-weight:600;cursor:pointer;margin:6px 6px 0 0;font-size:15px}
+  button:active{transform:scale(.97)}
+  button.s{background:#3498db;color:#fff}
+  button.d{background:#e74c3c;color:#fff}
+  button.g{background:#95a5a6;color:#fff}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{flex:1}
+  .task{border:1px solid #2a4a6b;padding:12px;border-radius:10px;margin:10px 0;background:#0f2438}
+  .task-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  iframe,video{width:100%;aspect-ratio:16/9;border:0;border-radius:10px;margin-top:12px;background:#000}
+  #reader{margin-top:10px;border-radius:10px;overflow:hidden}
+  .msg{color:#e74c3c;min-height:1.2em;margin:8px 0 0}
+  .ok{color:#2ecc71}
+  small{opacity:.65;font-size:13px;display:block;margin-top:4px}
+  .progress{background:#2a4a6b;height:6px;border-radius:3px;overflow:hidden;margin:8px 0 4px}
+  .progress > div{background:#2ecc71;height:100%;transition:width .3s}
+  .center{text-align:center}
+  .big{font-size:48px;text-align:center;margin:12px 0}
+</style>
+</head>
+<body>
+
+<!-- ЭКРАН РЕДАКТОРА -->
+<div class="card" id="editor">
+  <h1>🎄 Новогодний маршрут</h1>
+  <input id="routeTitle" placeholder="Название маршрута" value="Новогодний квест">
+  <div id="taskList"></div>
+  <button onclick="addTask()">+ Задание</button>
+  <button class="s" onclick="saveRoute()">💾 Сохранить</button>
+  <button onclick="startGame()">▶ Запустить</button>
+  <p class="msg" id="edMsg"></p>
+  <small>Маршрут сохраняется в памяти телефона. Обновление страницы его не удалит.</small>
+</div>
+
+<!-- ЭКРАН ПРОХОЖДЕНИЯ -->
+<div class="card" id="game" style="display:none"></div>
+
+<script>
+const LS_ROUTE = 'ny-route-v3';
+
+let route = JSON.parse(localStorage.getItem(LS_ROUTE) || 'null') || {
+  title: 'Новогодний квест',
+  tasks: []
+};
+
+/* ===== РЕДАКТОР ===== */
+function renderEditor() {
+  document.getElementById('routeTitle').value = route.title;
+  const list = document.getElementById('taskList');
+  list.innerHTML = '';
+  if (!route.tasks.length) {
+    list.innerHTML = '<p style="opacity:.6;text-align:center;padding:16px 0">Пока нет заданий. Нажми «+ Задание».</p>';
+  }
+  route.tasks.forEach((t, i) => {
+    const div = document.createElement('div');
+    div.className = 'task';
+    div.innerHTML = `
+      <div class="task-head">
+        <strong>Задание #${i+1}</strong>
+        <button class="d" onclick="removeTask(${i})">✕</button>
+      </div>
+      <input placeholder="Название задания" value="${esc(t.title)}" oninput="upd(${i},'title',this.value)">
+      <select onchange="upd(${i},'type',this.value)">
+        <option value="text" ${t.type==='text'?'selected':''}>Ввод ответа</option>
+        <option value="qr" ${t.type==='qr'?'selected':''}>Сканирование QR</option>
+      </select>
+      ${t.type==='text'
+        ? `<input placeholder="Правильный ответ" value="${esc(t.answer||'')}" oninput="upd(${i},'answer',this.value)">`
+        : `<select onchange="upd(${i},'qrMode',this.value)">
+             <option value="id" ${t.qrMode==='id'?'selected':''}>QR содержит ID задания</option>
+             <option value="url" ${t.qrMode==='url'?'selected':''}>QR содержит ссылку на видео</option>
+           </select>
+           ${t.qrMode!=='url' ? `<input placeholder="ID в QR (например: door-1)" value="${esc(t.qrId||'')}" oninput="upd(${i},'qrId',this.value)">` : ''}`}
+      <input placeholder="Видео (YouTube или .mp4)" value="${esc(t.video||'')}" oninput="upd(${i},'video',this.value)">
+      <small>YouTube: youtube.com/watch?v=ID или youtu.be/ID — конвертируется автоматически</small>
+    `;
+    list.appendChild(div);
+  });
+}
+function esc(s){return String(s??'').replace(/"/g,'&quot;')}
+function upd(i,k,v){ route.tasks[i][k]=v; if(k==='type'||k==='qrMode') renderEditor(); }
+function addTask(){
+  route.tasks.push({title:'Новое задание',type:'text',answer:'',video:''});
+  renderEditor();
+  saveRoute(true);
+}
+function removeTask(i){ route.tasks.splice(i,1); renderEditor(); saveRoute(true); }
+function saveRoute(silent){
+  route.title = document.getElementById('routeTitle').value || 'Новогодний квест';
+  localStorage.setItem(LS_ROUTE, JSON.stringify(route));
+  if(!silent){
+    const m = document.getElementById('edMsg');
+    m.className='msg ok'; m.textContent='Сохранено ✓';
+    setTimeout(()=>{m.textContent=''},1500);
+  }
+}
+
+/* ===== ПРОХОЖДЕНИЕ ===== */
+let cur = 0, scanner = null;
+
+function startGame(){
+  saveRoute(true);
+  if(!route.tasks.length){ alert('Добавь хотя бы одно задание'); return; }
+  document.getElementById('editor').style.display='none';
+  document.getElementById('game').style.display='block';
+  cur = 0; renderTask();
+  window.scrollTo(0,0);
+}
+
+function renderTask(){
+  const g = document.getElementById('game');
+  if(cur >= route.tasks.length){
+    g.innerHTML = `<div class="big">🎉</div>
+      <h2 class="center">Маршрут пройден!</h2>
+      <p class="center" style="opacity:.7">Ты справился со всеми заданиями.</p>
+      <div class="center"><button onclick="location.reload()">Начать заново</button></div>`;
+    return;
+  }
+  const t = route.tasks[cur];
+  const pct = Math.round((cur / route.tasks.length) * 100);
+  let html = `
+    <div class="progress"><div style="width:${pct}%"></div></div>
+    <small>Шаг ${cur+1} из ${route.tasks.length}</small>
+    <h2 style="margin-top:8px">${esc(t.title)}</h2>
+  `;
+  if(t.type==='text'){
+    html += `<input id="ans" placeholder="Твой ответ" autocomplete="off">
+             <button onclick="checkText()">Проверить</button>`;
+  } else {
+    html += `<button class="s" onclick="startScan()">📷 Сканировать QR</button>
+             <button class="g" onclick="stopScan()">Стоп</button>
+             <div id="reader"></div>`;
+  }
+  html += `<div id="videoArea"></div><p class="msg" id="gMsg"></p>`;
+  g.innerHTML = html;
+  if(t.type==='text') document.getElementById('ans').focus();
+}
+
+function checkText(){
+  const v = document.getElementById('ans').value.trim().toLowerCase();
+  const a = String(route.tasks[cur].answer||'').trim().toLowerCase();
+  if(a && v === a) showVideo();
+  else document.getElementById('gMsg').textContent='Неверно, попробуй ещё';
+}
+
+function startScan(){
+  const gmsg = document.getElementById('gMsg');
+  if(scanner) scanner.clear();
+  scanner = new Html5Qrcode("reader");
+  scanner.start(
+    { facingMode:'environment' },
+    { fps:10, qrbox:250 },
+    (decoded) => {
+      const t = route.tasks[cur];
+      if(t.qrMode==='url'){
+        if(isVideoUrl(decoded)){ stopScan(); showVideo(decoded); }
+        else gmsg.textContent='Это не ссылка на видео';
+      } else {
+        if(decoded === String(t.qrId||'')){ stopScan(); showVideo(); }
+        else gmsg.textContent='Не тот QR-код';
+      }
+    },
+    () => {}
+  ).catch(e => { gmsg.textContent='Камера недоступна: '+e; });
+}
+function stopScan(){
+  if(scanner){ try{scanner.stop().then(()=>scanner.clear());}catch(e){} scanner=null; }
+}
+
+function isVideoUrl(u){
+  return /^https?:\/\/(www\.)?(youtube\.com|youtu\.be|m\.youtube\.com)/i.test(u)
+      || /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(u);
+}
+function toEmbed(u){
+  let m=u.match(/youtu\.be\/([\w-]+)/); if(m) return `https://www.youtube.com/embed/${m[1]}`;
+  m=u.match(/[?&]v=([\w-]+)/); if(m) return `https://www.youtube.com/embed/${m[1]}`;
+  m=u.match(/youtube\.com\/embed\/([\w-]+)/); if(m) return u;
+  return u;
+}
+function showVideo(override){
+  stopScan();
+  const t=route.tasks[cur]; const url=override || t.video;
+  const area=document.getElementById('videoArea');
+  if(!url){
+    area.innerHTML='<button onclick="nextTask()">Дальше →</button>';
+    return;
+  }
+  const src=toEmbed(url);
+  const isFile=/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(src);
+  area.innerHTML = isFile
+    ? `<video src="${src}" controls autoplay playsinline></video>
+       <button onclick="nextTask()">Дальше →</button>`
+    : `<iframe src="${src}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+       <button onclick="nextTask()">Дальше →</button>`;
+  area.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function nextTask(){ stopScan(); cur++; renderTask(); window.scrollTo({top:0,behavior:'smooth'}); }
+
+/* ===== INIT ===== */
+document.getElementById('routeTitle').addEventListener('input', e => { route.title = e.target.value; });
+renderEditor();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+</script>
+</body>
+</html>
+```
+
+---
+
